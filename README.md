@@ -1,125 +1,95 @@
-# Stock Dip Analysis Backend
+# Stock Research API
+**TypeScript · Express · Market data · Explainable screening**
 
-Simple TypeScript/Express MVP that uses Finnhub and an Alpha Vantage candle fallback to flag whether a well-known stock is in a dip worth researching further.
+A stock research service with a browser interface, technical dip signals, fundamental checks, and news sentiment. The current implementation serves the UI from [public/index.html](public/index.html) and the API under `/api/v1`.
 
-This API is intentionally conservative. It does not claim a stock is a guaranteed buy, and it does not include valuation, full fundamentals, or analyst ratings yet.
+## Request flow
 
-## Data Sources
+```mermaid
+flowchart LR
+    UI["Browser / API client"] --> API["Express routes"]
+    API --> Cache["In-memory TTL cache"]
+    Cache --> Providers["Market and news providers"]
+    API --> Rules["Dip + fundamental scoring"]
+    API --> Sentiment["Optional NLP analysis"]
+```
 
-The MVP pulls only:
+- **Technical signals:** recent-high drawdown, SMA20/SMA50, RSI, and a headline keyword check.
+- **Fundamentals:** P/E, PEG, ROE, P/B, and debt-to-equity checks; results report missing data.
+- **News sentiment:** optional Hugging Face/FinBERT integration with a finance-lexicon fallback.
+- **Discovery:** candidate scanning with bounded concurrency and cached responses.
 
-- Finnhub quote data
-- Finnhub historical daily candles, with Alpha Vantage daily candles as a fallback
-- RSI, calculated locally from candle closes when Finnhub's RSI endpoint is unavailable
-- Finnhub company news headlines
-
-## Scoring
-
-Scores are capped at 100:
-
-| Rule | Points |
-| --- | ---: |
-| Dip percentage is greater than 5% from the recent 20-day or 50-day high | 30 |
-| Current price is above SMA50 | 25 |
-| RSI is below 35 | 20 |
-| No obvious bad-news keyword is found in recent headlines | 25 |
-
-Labels:
-
-- `GOOD DIP`: score >= 75
-- `WATCH`: score >= 50
-- `AVOID`: score < 50
-
-## Quick Start
+## Start locally
 
 ```bash
-npm install
+git clone https://github.com/ch4ngs4n1ty/Stock-Market-Analysis.git
+cd Stock-Market-Analysis
+npm ci
 cp .env.example .env
 ```
 
-Add your Finnhub key. Add an Alpha Vantage key too if Finnhub blocks historical candles for your key:
+Configure keys in your local `.env` using the comments in [.env.example](.env.example):
 
-```bash
-FINNHUB_API_KEY=your_key_here
-ALPHA_VANTAGE_API_KEY=your_alpha_vantage_key_here
-PORT=3000
-```
-
-Alpha Vantage's free key signup is here:
-
-```text
-https://www.alphavantage.co/support/#api-key
-```
-
-Run locally:
+| Variable | Purpose |
+| --- | --- |
+| `FINNHUB_API_KEY` | Quotes and company news |
+| `FMP_API_KEY` | Fundamentals and discovery |
+| `ALPHA_VANTAGE_API_KEY` | Optional historical-candle fallback |
+| `HUGGINGFACE_API_KEY` | Optional hosted sentiment model |
+| `PORT` | HTTP port; defaults to 3000 |
 
 ```bash
 npm run dev
 ```
 
-Build:
+Open **http://localhost:3000/**. For a compiled build:
 
 ```bash
 npm run build
+npm start
 ```
 
-## API
-
-### Health
+## API examples
 
 ```bash
-GET /api/v1/health
-```
-
-### Dip Analysis
-
-```bash
-GET /api/v1/dip/:symbol
-GET /api/v1/stock/:symbol
-```
-
-Example:
-
-```bash
+curl http://localhost:3000/api/v1/health
 curl http://localhost:3000/api/v1/dip/AAPL
+curl http://localhost:3000/api/v1/stock/AAPL
+curl http://localhost:3000/api/v1/nlp/AAPL
 ```
 
-Example response shape:
+See [src/routes.ts](src/routes.ts) for the complete route definitions and response assembly. Provider availability, access plans, and rate limits affect the returned data; inspect warning and missing-data fields.
 
-```json
-{
-  "ticker": "AAPL",
-  "currentPrice": 189.42,
-  "dailyPercentChange": -1.21,
-  "recentHigh": 199.62,
-  "recentHighWindow": 50,
-  "dipPercentage": 5.11,
-  "sma20": 191.25,
-  "sma50": 184.76,
-  "trendDirection": "UPTREND",
-  "rsi": 34.8,
-  "latestNewsHeadlines": [
-    {
-      "headline": "Example headline",
-      "source": "Example Source",
-      "url": "https://example.com",
-      "datetime": 1710000000,
-      "summary": "Example summary"
-    }
-  ],
-  "badNewsFlag": false,
-  "score": 100,
-  "label": "GOOD DIP",
-  "explanation": "This is a GOOD DIP research signal, not a buy recommendation.",
-  "disclaimer": "Research signal only. This is not financial advice and does not predict that the stock will go up.",
-  "dataWarnings": []
-}
-```
+## Interpreting the scores
 
-## Notes
+The technical dip component awards up to 100 points:
 
-- `trendDirection` is based on current price, SMA20, and SMA50.
-- `recentHighWindow` uses 50 trading candles when available, otherwise 20, otherwise the available candle count.
-- Alpha Vantage fallback uses `TIME_SERIES_DAILY` JSON data and the backend computes SMA/RSI locally from those candles.
-- `badNewsFlag` is a simple keyword scan against the latest headlines and summaries. It is deliberately basic and should be expanded later.
-- Responses are cached in memory for short periods to reduce Finnhub API usage.
+| Rule | Points |
+| --- | ---: |
+| Drawdown from the recent high exceeds 5% | 30 |
+| Current price exceeds SMA50 | 25 |
+| RSI is below 35 | 20 |
+| No flagged bad-news keyword | 25 |
+
+Technical labels are `GOOD DIP` (75+), `WATCH` (50+), and `AVOID` (below 50). Fundamentals are scored separately as a percentage of available checks. The combined score weights technical and fundamental percentages equally. Missing fundamental data can therefore change how a score should be interpreted.
+
+[Scoring implementation](src/scorer.ts) · [Sentiment implementation](src/nlpScorer.ts)
+
+## Repository guide
+
+| Path | Role |
+| --- | --- |
+| [src/app.ts](src/app.ts) | HTTP middleware, static UI, and server startup |
+| [src/routes.ts](src/routes.ts) | Analysis endpoints and orchestration |
+| [src/cache.ts](src/cache.ts) | In-memory response cache |
+| [src/scorer.ts](src/scorer.ts) | Technical and fundamental scoring |
+| [src/finnhub.ts](src/finnhub.ts), [src/fmp.ts](src/fmp.ts), [src/alphavantage.ts](src/alphavantage.ts), [src/yahoo.ts](src/yahoo.ts) | Provider adapters |
+| [tests/unit](tests/unit/) | Historical test sources |
+
+## Current boundaries
+
+The current package has no `npm test` script or Jest dependency; the historical test files are not a configured runnable suite. Use `npm run build` for the available TypeScript check.
+
+Docker, PostgreSQL migrations, and Redis configuration remain in the repository, but the current Express runtime uses in-memory caching and does not require PostgreSQL or Redis. The local Node workflow above matches the current package.
+
+Scores and labels are research heuristics, not validated return predictions or investment recommendations. Provider failures and simplistic news rules can materially affect results.
