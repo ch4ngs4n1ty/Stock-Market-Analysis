@@ -1,3 +1,5 @@
+<p><img src="docs/portfolio-banner.svg" width="100%" alt="Stock Market Analysis — project notes in Ethan Chang's portfolio visual style"></p>
+
 # Stock Research API
 **TypeScript · Express · Market data · Explainable screening**
 
